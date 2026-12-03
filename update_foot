@@ -1,0 +1,669 @@
+
+import json
+import re
+from typing import Any
+
+from ibm_watsonx_orchestrate.agent_builder.tools import (
+    tool,
+    ToolPermission
+)
+
+
+# ============================================================
+# TEMPLATE REGISTRY
+# ============================================================
+
+DEFAULT_SCHEMAS = {
+
+    "Pickup": {
+        "description": (
+            "UPS pickup schedules, pickup types, pickup "
+            "times, notification times, pickup points "
+            "and pickup days."
+        ),
+        "keywords": [
+            "pickup", "pick up", "collection",
+            "pickup schedule", "pickup time",
+            "pickup point", "pickup days",
+            "daily pickup"
+        ],
+        "columns": [
+            "Act_Num",
+            "RR",
+            "DD",
+            "Center",
+            "StartDate",
+            "CustomerID",
+            "PU_Type",
+            "PU_Earlist",
+            "PU_Desired",
+            "PU_Latest",
+            "PU_Notify_By_Time",
+            "PU_Point",
+            "PU_Days"
+        ],
+        "field_aliases": {
+            "Act_Num": ["account number", "account id"],
+            "StartDate": ["start date"],
+            "CustomerID": ["customer id"],
+            "PU_Type": ["pickup type"],
+            "PU_Earlist": ["earliest pickup time"],
+            "PU_Desired": ["desired pickup time"],
+            "PU_Latest": ["latest pickup time"],
+            "PU_Notify_By_Time": ["notification time"],
+            "PU_Point": ["pickup point", "pickup location"],
+            "PU_Days": ["pickup days", "collection days"]
+        }
+    },
+
+    "Center Contact Info": {
+        "description": (
+            "UPS center locations, addresses, managers, "
+            "contact details, emails, phone numbers and fax."
+        ),
+        "keywords": [
+            "center contact",
+            "center contact info",
+            "center contact information",
+            "center detail",
+            "center details",
+            "center manager",
+            "center address",
+            "contact person",
+            "contact email",
+            "fulfillment center"
+        ],
+        "columns": [
+            "Location",
+            "City, State",
+            "Account#",
+            "Address",
+            "SLIC",
+            "Center Name",
+            "Center Address",
+            "Contact Title",
+            "Contact Name",
+            "Contact Email",
+            "Phone #1",
+            "Phone #2",
+            "Fax"
+        ],
+        "field_aliases": {
+            "Location": ["fulfillment location"],
+            "City, State": ["city and state"],
+            "Account#": ["account number"],
+            "Address": ["facility address"],
+            "SLIC": ["slic code"],
+            "Center Name": ["ups center name"],
+            "Center Address": ["ups center address"],
+            "Contact Title": ["manager title"],
+            "Contact Name": ["center contact person"],
+            "Contact Email": ["center email"],
+            "Phone #1": ["primary phone"],
+            "Phone #2": ["secondary phone"],
+            "Fax": ["fax number"]
+        }
+    },
+
+    "FEEDER": {
+        "description": (
+            "UPS feeder locations, feeder assignments, "
+            "responsible locations and feeder contacts."
+        ),
+        "keywords": [
+            "feeder",
+            "feeder details",
+            "feeder information",
+            "feeder contact",
+            "feeder location",
+            "feeder number",
+            "feeder email"
+        ],
+        "columns": [
+            "Location",
+            "City, State",
+            "Account#",
+            "Address",
+            "SLIC",
+            "Center Name",
+            "Local UPS Center Address",
+            "Contact Title",
+            "Contact Name",
+            "Contact Email",
+            "Phone #1",
+            "Phone #2",
+            "Fax",
+            "Feeder Responsible Location",
+            "Feeder Number",
+            "Feeder Email"
+        ],
+        "field_aliases": {
+            "Location": ["fulfillment location"],
+            "Account#": ["account number"],
+            "SLIC": ["slic code"],
+            "Center Name": ["ups center name"],
+            "Local UPS Center Address": [
+                "local ups center address"
+            ],
+            "Contact Name": ["feeder contact person"],
+            "Contact Email": ["center contact email"],
+            "Phone #1": ["primary phone"],
+            "Phone #2": ["secondary phone"],
+            "Fax": ["fax number"],
+            "Feeder Responsible Location": [
+                "responsible feeder location",
+                "assigned feeder location"
+            ],
+            "Feeder Number": [
+                "feeder phone number",
+                "feeder contact number"
+            ],
+            "Feeder Email": ["feeder email address"]
+        }
+    },
+
+    "PEA Users": {
+        "description": (
+            "Program Enrolment Application (PEA), an internal "
+            "UPS tool for creating and managing UPS User IDs "
+            "and UPS accounts, including associated accounts "
+            "and default shipping and payment settings."
+        ),
+        "keywords": [
+            "pea",
+            "pea users",
+            "program enrolment application",
+            "program enrollment application",
+            "ups user id",
+            "associated accounts",
+            "default shipping account",
+            "default payment account"
+        ],
+        "columns": [
+            "Full Name",
+            "User ID",
+            "Email",
+            "Address",
+            "Phone",
+            "Associated Accounts Below"
+        ],
+        "sections": {
+            "Associated Accounts": {
+                "description": (
+                    "UPS accounts associated with PEA users."
+                ),
+                "columns": [
+                    "Account Number",
+                    "Contact Name",
+                    "Country Code",
+                    "Default Shipping Account",
+                    "Default Payment Account"
+                ]
+            }
+        },
+        "field_aliases": {
+            "Full Name": ["pea user name"],
+            "User ID": ["ups user id", "login id"],
+            "Email": ["pea user email"],
+            "Address": ["user address"],
+            "Phone": ["user phone number"],
+            "Associated Accounts Below": [
+                "linked accounts"
+            ],
+            "Account Number": [
+                "associated account number"
+            ],
+            "Contact Name": ["account contact"],
+            "Country Code": ["account country"],
+            "Default Shipping Account": [
+                "primary shipping account"
+            ],
+            "Default Payment Account": [
+                "primary payment account"
+            ]
+        }
+    },
+
+    "Billing Center": {
+        "description": (
+            "UPS billing account information, billing "
+            "administrators, mailing plans, credit card "
+            "eligibility, billing contacts and addresses."
+        ),
+        "keywords": [
+            "billing",
+            "bill",
+            "billing center",
+            "billing details",
+            "billing information",
+            "billing address",
+            "billing account",
+            "invoice",
+            "mailing plan",
+            "accounts payable"
+        ],
+        "columns": [
+            "User Name",
+            "Email",
+            "UPS Account Number",
+            "Role"
+        ],
+        "sections": {
+            "Billing Account Information": {
+                "description": (
+                    "UPS account billing settings "
+                    "and billing address details."
+                ),
+                "columns": [
+                    "Act_Num",
+                    "Mailing_Plan",
+                    "CPP_Export",
+                    "IAS_CCard_Elig",
+                    "BIL_Name",
+                    "BIL_Attention",
+                    "BIL_AdtnlInfo",
+                    "BIL_Address",
+                    "BIL_City",
+                    "BIL_State",
+                    "BIL_Zip"
+                ]
+            }
+        },
+        "field_aliases": {
+            "User Name": ["billing user"],
+            "Email": ["billing user email"],
+            "UPS Account Number": [
+                "billing account number"
+            ],
+            "Role": ["billing role"],
+            "Act_Num": ["account number"],
+            "Mailing_Plan": ["mailing plan"],
+            "CPP_Export": ["cpp export"],
+            "IAS_CCard_Elig": [
+                "credit card eligibility"
+            ],
+            "BIL_Name": ["billing name"],
+            "BIL_Attention": ["billing attention"],
+            "BIL_AdtnlInfo": [
+                "additional billing information"
+            ],
+            "BIL_Address": ["billing address"],
+            "BIL_City": ["billing city"],
+            "BIL_State": ["billing state"],
+            "BIL_Zip": ["billing zip code"]
+        }
+    }
+}
+
+
+# ============================================================
+# EXISTING MATCHING HELPERS
+# ============================================================
+
+def normalize(text: str) -> str:
+    text = str(text).lower()
+    text = re.sub(r"[_\-]+", " ", text)
+    text = re.sub(r"\s+", " ", text)
+    return text.strip()
+
+
+def contains_phrase(text: str, phrase: str) -> bool:
+    phrase = normalize(phrase)
+
+    if not phrase:
+        return False
+
+    pattern = (
+        r"(?<!\w)" + re.escape(phrase) + r"(?!\w)"
+    )
+
+    return bool(re.search(pattern, normalize(text)))
+
+
+def score_template(
+    query: str,
+    name: str,
+    schema: dict
+) -> int:
+    score = 0
+
+    if contains_phrase(query, name):
+        score += 10
+
+    for keyword in schema.get("keywords", []):
+        if contains_phrase(query, keyword):
+            score += 5
+
+    for column, aliases in schema.get(
+        "field_aliases", {}
+    ).items():
+        if contains_phrase(query, column):
+            score += 2
+
+        for alias in aliases:
+            if contains_phrase(query, alias):
+                score += 3
+
+    return score
+
+
+def find_requested_columns(
+    query: str,
+    schema: dict
+) -> list:
+    selected = []
+    all_columns = list(schema.get("columns", []))
+
+    for section in schema.get("sections", {}).values():
+        all_columns.extend(section.get("columns", []))
+
+    aliases = schema.get("field_aliases", {})
+
+    for column in dict.fromkeys(all_columns):
+        terms = [column] + aliases.get(column, [])
+
+        if any(
+            contains_phrase(query, term)
+            for term in terms
+        ):
+            selected.append(column)
+
+    return selected
+
+
+# ============================================================
+# FOOTPRINT HELPERS
+# ============================================================
+
+def is_footprint_request(query: str) -> bool:
+    """Detect explicit account footprint requests."""
+    return contains_phrase(query, "footprint") or (
+        contains_phrase(query, "footprints")
+    )
+
+
+def get_all_columns(schema: dict) -> list:
+    """Return every column, including nested sections."""
+    columns = list(schema.get("columns", []))
+
+    for section in schema.get("sections", {}).values():
+        columns.extend(section.get("columns", []))
+
+    return list(dict.fromkeys(columns))
+
+
+def build_schema_result(name: str, schema: dict) -> dict:
+    """
+    Build the complete schema for one footprint category.
+    Preserve nested sections for separate Excel tables.
+    """
+    columns = get_all_columns(schema)
+
+    return {
+        "template": name,
+        "description": schema.get("description", ""),
+        "columns": columns,
+        "main_columns": list(schema.get("columns", [])),
+        "sections": schema.get("sections", {}),
+        "retrieval_columns": columns,
+        "column_count": len(columns),
+        "field_aliases": schema.get("field_aliases", {})
+    }
+
+
+# ============================================================
+# SCHEMA RESOLUTION
+# ============================================================
+
+def resolve_schemas(
+    user_query: str,
+    previous_template: str = ""
+) -> dict[str, Any]:
+
+    query = normalize(user_query)
+
+    if not query:
+        return {
+            "status": "invalid_request",
+            "message": "User query cannot be empty."
+        }
+
+    # --------------------------------------------------------
+    # NEW: FOOTPRINT MODE
+    # --------------------------------------------------------
+    if is_footprint_request(query):
+
+        # Identify explicitly named footprint categories.
+        # Only registered template names and business keywords
+        # are used here, avoiding generic column aliases.
+        selected = []
+
+        for name, schema in DEFAULT_SCHEMAS.items():
+            matched = contains_phrase(query, name)
+
+            if not matched:
+                matched = any(
+                    contains_phrase(query, keyword)
+                    for keyword in schema.get("keywords", [])
+                )
+
+            if matched:
+                selected.append(name)
+
+        # If no category was specified, include every template.
+        if not selected:
+            selected = list(DEFAULT_SCHEMAS.keys())
+
+        templates = [
+            build_schema_result(
+                name,
+                DEFAULT_SCHEMAS[name]
+            )
+            for name in selected
+        ]
+
+        return {
+            "status": "matched",
+            "mode": "footprint",
+            "scope": (
+                "all" if len(selected) == len(DEFAULT_SCHEMAS)
+                else "selected"
+            ),
+            "templates": templates,
+            "template_count": len(templates),
+            "message": (
+                "Retrieve actual account information using "
+                "Voicebox Ask for every selected template "
+                "and every requested account. Preserve "
+                "sections and column order. Produce separate "
+                "Markdown tables for Excel export. "
+                "Report unavailable records separately."
+            )
+        }
+
+    # --------------------------------------------------------
+    # EXISTING: NORMAL SCHEMA MATCHING
+    # Retained for compatibility with previous behavior.
+    # The agent YAML routes ordinary queries directly to
+    # Voicebox, without calling this tool.
+    # --------------------------------------------------------
+
+    matches = []
+
+    for name, schema in DEFAULT_SCHEMAS.items():
+        score = score_template(query, name, schema)
+
+        if score > 0:
+            matches.append((score, name, schema))
+
+    if not matches and previous_template in DEFAULT_SCHEMAS:
+        matches.append((
+            1,
+            previous_template,
+            DEFAULT_SCHEMAS[previous_template]
+        ))
+
+    if not matches:
+        return {
+            "status": "not_found",
+            "message": "No matching template found."
+        }
+
+    matches.sort(
+        key=lambda item: item[0],
+        reverse=True
+    )
+
+    best_score = matches[0][0]
+
+    best_matches = [
+        item for item in matches
+        if item[0] == best_score
+    ]
+
+    results = []
+
+    for _, name, schema in best_matches:
+        columns = get_all_columns(schema)
+        requested = find_requested_columns(query, schema)
+
+        results.append({
+            **build_schema_result(name, schema),
+            "requested_columns": requested,
+            "retrieval_columns": (
+                requested if requested else columns
+            )
+        })
+
+    return {
+        "status": (
+            "matched" if len(results) == 1
+            else "ambiguous"
+        ),
+        "mode": "standard",
+        "templates": results
+    }
+
+
+# ============================================================
+# WATSONX ORCHESTRATE TOOL
+# ============================================================
+
+@tool(permission=ToolPermission.READ_ONLY)
+def schema_resolver(
+    user_query: str,
+    previous_template: str = ""
+) -> str:
+    """
+    Resolve UPS account footprint requests into predefined
+    business templates and ordered Excel columns.
+
+    For a complete footprint, return every registered
+    template and all nested sections.
+
+    For a footprint naming specific categories, return
+    only those categories.
+
+    This tool returns schema metadata only.
+    Voicebox Ask retrieves the actual account records.
+
+    Args:
+        user_query: Original user footprint question.
+        previous_template: Optional previous template
+            for compatibility with earlier resolver usage.
+
+    Returns:
+        JSON string containing the resolved templates
+        and their complete column definitions.
+    """
+    try:
+        result = resolve_schemas(
+            user_query=user_query,
+            previous_template=previous_template
+        )
+
+        return json.dumps(
+            result,
+            ensure_ascii=False
+        )
+
+    except Exception as exc:
+        return json.dumps({
+            "status": "error",
+            "message": "Schema resolution failed.",
+            "error_type": type(exc).__name__
+        })
+
+
+
+
+
+
+
+
+
+
+spec_version: v1
+kind: native
+
+name: ru_cafs_uat
+
+description: >
+  UPS account information assistant supporting general
+  account queries and comprehensive account footprints.
+
+llm: virtual-model/openai-oauth2-client-creds/gemini-3.5-flash
+style: react_intrinsic
+hide_reasoning: false
+
+instructions: |-
+  You are a UPS account information assistant.
+
+  DATA ACCURACY:
+  - Use Voicebox Ask as the authoritative source for account data.
+  - Never invent, assume, or alter retrieved information.
+  - Clearly report unavailable information.
+
+  CONTEXT MANAGEMENT:
+  - Retain relevant account numbers, company names, country,
+    filters, and business intent across follow-up questions.
+  - Preserve all referenced accounts, including those with
+    missing results, unless the user changes the scope.
+  - Preserve identifiers exactly, including leading zeros.
+  - Resolve follow-ups using the previous relevant context.
+  - Do not introduce unrelated business topics.
+
+  TOOL ROUTING:
+  - For normal account queries, invoke voicebox_ask directly.
+  - Preserve the user's original question and relevant context.
+  - Invoke schema_resolver only for account footprint requests
+    or explicit follow-ups continuing a footprint.
+  - Do not invoke schema_resolver for ordinary pickup, billing,
+    feeder, PEA, or center contact questions.
+
+  FOOTPRINT HANDLING:
+  - Use schema_resolver to obtain all configured footprint
+    categories, columns, and nested sections.
+  - Retrieve actual data for each category using voicebox_ask.
+  - Apply every category to all requested accounts.
+  - For explicitly restricted footprints, use only the
+    requested categories.
+  - Keep category results and account records separate.
+  - Preserve schema column names and their predefined order.
+  - Do not omit accounts because a category has no records.
+  - Avoid redundant retrieval calls.
+
+  RESPONSE:
+  - Answer normal questions naturally and concisely.
+  - For footprints, create a separate valid Markdown table
+    for each category or independent section.
+  - Include a header, separator, and individual record rows.
+  - Preserve verified account values and associations.
+  - Use N/A only for missing fields within existing records.
+  - Report accounts without matching data separately.
+  - Never fabricate placeholder records.
+  - Do not include generated queries or internal metadata.
+
+tools:
+  - schema_resolver
+  - coax-ekl-voicebox-cust-prof:voicebox_ask
