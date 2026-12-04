@@ -15,6 +15,15 @@ from tools.footprint_schema_test import FootprintTask
 
 
 # ============================================================
+# CONFIGURATION
+# ============================================================
+
+VOICEBOX_TOOL = (
+    "coax-ek1-voicebox-cust-proftest:voicebox_ask"
+)
+
+
+# ============================================================
 # WORKFLOW INPUT AND OUTPUT
 # ============================================================
 
@@ -23,7 +32,7 @@ class WorkflowInput(BaseModel):
 
 
 class WorkflowOutput(BaseModel):
-    results: list
+    results: str
 
 
 # ============================================================
@@ -34,7 +43,8 @@ class WorkflowOutput(BaseModel):
     name="footprint_workflow",
     description=(
         "Retrieve account footprint information "
-        "across categories using parallel execution."
+        "across categories in parallel and aggregate "
+        "all retrieved records."
     ),
     input_schema=WorkflowInput,
     output_schema=WorkflowOutput
@@ -67,8 +77,7 @@ def build_footprint_workflow(aflow: Flow) -> Flow:
     parallel_flow.map_input(
         input_variable="items",
         expression=(
-            'flow["prepare_footprint_tasks"]'
-            '.output.tasks'
+            'flow["prepare_footprint_tasks"].output.tasks'
         )
     )
 
@@ -77,7 +86,7 @@ def build_footprint_workflow(aflow: Flow) -> Flow:
     # --------------------------------------------------------
 
     voicebox_node = parallel_flow.tool(
-        "coax-ek1-voicebox-cust-profuat:voicebox_ask"
+        VOICEBOX_TOOL
     )
 
     voicebox_node.map_input(
@@ -85,31 +94,94 @@ def build_footprint_workflow(aflow: Flow) -> Flow:
         expression="parent._current_item.question"
     )
 
-    # Execute Voicebox for every item in parallel
+    # --------------------------------------------------------
+    # STEP 4: PACKAGE EACH VOICEBOX RESPONSE
+    # --------------------------------------------------------
+
+    pack_node = parallel_flow.tool(
+        "pack_footprint_result"
+    )
+
+    pack_node.map_input(
+        input_variable="task_id",
+        expression="parent._current_item.task_id"
+    )
+
+    pack_node.map_input(
+        input_variable="category",
+        expression="parent._current_item.category"
+    )
+
+    pack_node.map_input(
+        input_variable="raw_response",
+        expression=f'flow["{VOICEBOX_TOOL}"].output'
+    )
+
+    # --------------------------------------------------------
+    # STEP 5: DEFINE PARALLEL ITERATION SEQUENCE
+    # --------------------------------------------------------
 
     parallel_flow.sequence(
         START,
         voicebox_node,
+        pack_node,
         END
     )
 
     # --------------------------------------------------------
-    # STEP 4: RETURN PARALLEL RESULTS
+    # STEP 6: AGGREGATE ALL PARALLEL RESULTS
+    # --------------------------------------------------------
+
+    aggregate_node = aflow.tool(
+        "aggregate_footprint_results"
+    )
+
+    # Original expected tasks
+
+    aggregate_node.map_input(
+        input_variable="tasks",
+        expression=(
+            'flow["prepare_footprint_tasks"].output.tasks'
+        )
+    )
+
+    # Collected parallel results
+    # Handle common WxO output wrappers.
+
+    aggregate_node.map_input(
+        input_variable="results",
+        expression=(
+            '[item[0].get("data", item[0]) '
+            'if isinstance(item, list) '
+            'and len(item) == 1 '
+            'and isinstance(item[0], dict) '
+            'else item.get("data", item) '
+            'if isinstance(item, dict) '
+            'else item '
+            'for item in flow["foreach_1"].output]'
+        )
+    )
+
+    # --------------------------------------------------------
+    # STEP 7: MAP FINAL AGGREGATED OUTPUT
     # --------------------------------------------------------
 
     aflow.map_output(
         output_variable="results",
-        expression='flow["foreach_1"].output'
+        expression=(
+            'flow["aggregate_footprint_results"].output'
+        )
     )
 
     # --------------------------------------------------------
-    # STEP 5: DEFINE WORKFLOW SEQUENCE
+    # STEP 8: DEFINE MAIN WORKFLOW SEQUENCE
     # --------------------------------------------------------
 
     aflow.sequence(
         START,
         prepare_node,
         parallel_flow,
+        aggregate_node,
         END
     )
 
